@@ -1,4 +1,5 @@
-import { adminDb, admin } from '@/lib/firebaseAdmin';
+import { db, doc, updateDoc } from '@/lib/firebase';
+import { arrayUnion } from 'firebase/firestore';
 
 export interface ActivityEntry {
   action: string;
@@ -8,7 +9,7 @@ export interface ActivityEntry {
 
 export async function logActivity(email: string, action: string, details: string) {
   try {
-    const docRef = adminDb.collection('users').doc(email);
+    const docRef = doc(db, 'users', email);
     
     const entry: ActivityEntry = {
       action,
@@ -16,9 +17,8 @@ export async function logActivity(email: string, action: string, details: string
       timestamp: new Date().toISOString()
     };
 
-    // Use FieldValue.arrayUnion to append to the activityLog array
-    await docRef.update({
-      activityLog: admin.firestore.FieldValue.arrayUnion(entry)
+    await updateDoc(docRef, {
+      activityLog: arrayUnion(entry)
     });
     
   } catch (e) {

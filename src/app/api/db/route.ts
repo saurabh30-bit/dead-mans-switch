@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { adminDb } from '@/lib/firebaseAdmin';
+import { db, doc, getDoc, setDoc } from '@/lib/firebase';
 import { sendRegistrationConfirmation, sendVerificationEmail } from '@/lib/email';
 import crypto from 'crypto';
 
@@ -9,14 +9,14 @@ export async function GET(request: Request) {
   if (!email) return NextResponse.json({ error: 'Email required' }, { status: 400 });
 
   try {
-    const docRef = adminDb.collection('users').doc(email);
-    const doc = await docRef.get();
+    const docRef = doc(db, 'users', email);
+    const document = await getDoc(docRef);
     
-    if (!doc.exists) {
+    if (!document.exists()) {
       return NextResponse.json(null);
     }
     
-    return NextResponse.json(doc.data());
+    return NextResponse.json(document.data());
   } catch (error) {
     console.error('Firestore GET Error:', error);
     return NextResponse.json({ error: 'DB Error' }, { status: 500 });
@@ -30,10 +30,9 @@ export async function POST(request: Request) {
     
     if (!email) return NextResponse.json({ error: 'Email required' }, { status: 400 });
 
-    const docRef = adminDb.collection('users').doc(email);
+    const docRef = doc(db, 'users', email);
 
     if (action === 'register') {
-      // Create initial user record with defaults
       const verificationToken = crypto.randomBytes(32).toString('hex');
       const initialData = {
         email,
@@ -54,20 +53,18 @@ export async function POST(request: Request) {
         updatedAt: new Date().toISOString()
       };
 
-      await docRef.set(initialData);
+      await setDoc(docRef, initialData);
 
-      // Send verification email and registration confirmation via Resend
       const baseUrl = new URL(request.url).origin;
       sendVerificationEmail(email, verificationToken, baseUrl).catch(console.error);
       sendRegistrationConfirmation(email).catch(console.error);
 
       return NextResponse.json({ success: true, message: 'User record initialized.' });
     } else {
-      // Normal update
-      await docRef.set({
+      await setDoc(docRef, {
         ...data,
         updatedAt: new Date().toISOString()
-      }, { merge: true }); // merge: true does a partial update
+      }, { merge: true });
       
       return NextResponse.json({ success: true });
     }

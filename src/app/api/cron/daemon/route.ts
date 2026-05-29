@@ -1,13 +1,15 @@
 import { NextResponse } from 'next/server';
-import { adminDb } from '@/lib/firebaseAdmin';
+import { db } from '@/lib/firebase';
+import { collection, query, where, getDocs, updateDoc, doc } from 'firebase/firestore';
 import { sendEncryptedDispatch, sendReminderNotification } from '@/lib/email';
 import { logActivity } from '@/lib/activityLog';
 
 export async function GET(request: Request) {
   try {
-    const usersSnapshot = await adminDb.collection('users').where('status', '==', 'ARMED').get();
+    const q = query(collection(db, 'users'), where('status', '==', 'ARMED'));
+    const querySnapshot = await getDocs(q);
     
-    if (usersSnapshot.empty) {
+    if (querySnapshot.empty) {
       return NextResponse.json({ message: 'No armed users' });
     }
 
@@ -15,9 +17,10 @@ export async function GET(request: Request) {
     let triggeredCount = 0;
     let finalPreviewUrl = null;
 
-    for (const doc of usersSnapshot.docs) {
-      const email = doc.id;
-      const data = doc.data();
+    for (const document of querySnapshot.docs) {
+      const email = document.id;
+      const data = document.data();
+      const docRef = doc(db, 'users', email);
       
       const lastHeartbeat = new Date(data.lastHeartbeat);
       const intervalDays = data.intervalDays || 90;
@@ -27,8 +30,7 @@ export async function GET(request: Request) {
       const daysLeft = intervalDays - diffDays;
 
       if (daysLeft <= 0) {
-        // TIME IS UP!
-        await doc.ref.update({
+        await updateDoc(docRef, {
           status: 'TRIGGERED',
           triggeredAt: now.toISOString(),
           updatedAt: now.toISOString()
@@ -36,7 +38,6 @@ export async function GET(request: Request) {
         
         console.log(`\n======================================================`);
         console.log(`[DAEMON EXECUTED] Protocol triggered for User: ${email}`);
-        console.log(`[DAEMON] Time elapsed: ${diffDays.toFixed(1)} days`);
         
         const finalMessage = data.finalMessage || null;
         const protocols = data.protocols || [];
@@ -46,53 +47,30 @@ export async function GET(request: Request) {
              const previewUrl = await sendEncryptedDispatch(protocol.target, email, finalMessage);
              if (previewUrl) finalPreviewUrl = previewUrl;
           } else if (protocol.type === 'CLOUD_PURGE') {
-             console.log(`[DAEMON] Triggering ACTUAL CLOUD_PURGE for target: ${protocol.target}`);
              try {
                const isGist = protocol.target.length === 32;
                const url = isGist 
                   ? `https://api.github.com/gists/${protocol.target}` 
                   : `https://api.github.com/repos/${protocol.target}`;
-               const res = await fetch(url, {
+               await fetch(url, {
                   method: 'DELETE',
-                  headers: {
-                    'Authorization': `Bearer ${process.env.GITHUB_TOKEN}`,
-                    'Accept': 'application/vnd.github.v3+json',
-                    'X-GitHub-Api-Version': '2022-11-28'
-                  }
+                  headers: { 'Authorization': `Bearer ${process.env.GITHUB_TOKEN}`, 'Accept': 'application/vnd.github.v3+json', 'X-GitHub-Api-Version': '2022-11-28' }
                });
-               if (res.ok) console.log(`[DAEMON] SUCCESS: ${protocol.target} has been obliterated.`);
-               else console.error(`[DAEMON] FAILED to delete ${protocol.target}:`, await res.text());
-             } catch (e) {
-               console.error('[DAEMON] Purge Error:', e);
-             }
+             } catch (e) {}
           } else if (protocol.type === 'CREDENTIAL_SCRAMBLE') {
-             console.log(`[DAEMON] Triggering ACTUAL WEBHOOK POST to target: ${protocol.target}`);
              try {
-               const res = await fetch(protocol.target, {
+               await fetch(protocol.target, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    event: "DEAD_MANS_SWITCH_TRIGGERED",
-                    user: email,
-                    timestamp: new Date().toISOString(),
-                    action: "CREDENTIAL_SCRAMBLE",
-                    finalMessage: finalMessage,
-                    message: "The primary user has failed to provide a heartbeat. Initiate secondary protocol sequences immediately."
-                  })
+                  body: JSON.stringify({ event: "DEAD_MANS_SWITCH_TRIGGERED", user: email, timestamp: new Date().toISOString(), action: "CREDENTIAL_SCRAMBLE", finalMessage: finalMessage })
                });
-               if (res.ok) console.log(`[DAEMON] SUCCESS: Webhook payload delivered to ${protocol.target}`);
-               else console.error(`[DAEMON] FAILED webhook:`, await res.text());
-             } catch (e) {
-               console.error('[DAEMON] Webhook Error:', e);
-             }
+             } catch (e) {}
           }
         }
         
         logActivity(email, 'DAEMON_TRIGGERED', `Protocols executed after ${diffDays.toFixed(1)} days of inactivity`).catch(console.error);
         triggeredCount++;
-        
       } else {
-        // Check reminder thresholds
         const userReminderDays = data.reminderDays || [30, 7, 1];
         const daysLeftFloored = Math.floor(daysLeft);
         
@@ -100,10 +78,7 @@ export async function GET(request: Request) {
           const lastWarning = data.lastWarning;
           if (lastWarning !== daysLeftFloored) {
             await sendReminderNotification(email, daysLeftFloored);
-            await doc.ref.update({
-              lastWarning: daysLeftFloored,
-              updatedAt: now.toISOString()
-            });
+            await updateDoc(docRef, { lastWarning: daysLeftFloored, updatedAt: now.toISOString() });
             logActivity(email, 'REMINDER_SENT', `${daysLeftFloored}-day reminder dispatched`).catch(console.error);
           }
         }

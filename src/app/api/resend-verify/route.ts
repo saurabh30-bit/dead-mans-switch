@@ -1,33 +1,23 @@
 import { NextResponse } from 'next/server';
-import { adminDb } from '@/lib/firebaseAdmin';
+import { db, doc, getDoc, updateDoc } from '@/lib/firebase';
 import { sendVerificationEmail } from '@/lib/email';
 import crypto from 'crypto';
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
-    const { email } = body;
+    const { email } = await request.json();
+    if (!email) return NextResponse.json({ error: 'Email required' }, { status: 400 });
 
-    if (!email) {
-      return NextResponse.json({ error: 'Email required' }, { status: 400 });
-    }
+    const docRef = doc(db, 'users', email);
+    const document = await getDoc(docRef);
 
-    const docRef = adminDb.collection('users').doc(email);
-    const doc = await docRef.get();
+    if (!document.exists()) return NextResponse.json({ error: 'User not found' }, { status: 404 });
+    const user = document.data()!;
 
-    if (!doc.exists) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 });
-    }
+    if (user.emailVerified) return NextResponse.json({ error: 'Email already verified' }, { status: 400 });
 
-    const user = doc.data()!;
-
-    if (user.emailVerified) {
-      return NextResponse.json({ error: 'Email already verified' }, { status: 400 });
-    }
-
-    // Generate new token
     const verificationToken = crypto.randomBytes(32).toString('hex');
-    await docRef.update({
+    await updateDoc(docRef, {
       verificationToken,
       updatedAt: new Date().toISOString()
     });

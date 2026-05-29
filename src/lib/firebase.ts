@@ -3,12 +3,12 @@ import { getAuth, connectAuthEmulator } from "firebase/auth";
 import { getFirestore, connectFirestoreEmulator } from "firebase/firestore";
 
 const firebaseConfig = {
-  projectId: "gen-lang-client-0785695886",
-  appId: "1:304713993749:web:7c13f90f5ffc7e8fd8081c",
-  storageBucket: "gen-lang-client-0785695886.firebasestorage.app",
-  apiKey: "AIzaSyD3T2iiVeQD-B9nQ4BWyEVad5RYP4MekTY",
-  authDomain: "gen-lang-client-0785695886.firebaseapp.com",
-  messagingSenderId: "304713993749",
+  projectId: "dead-mans-switch-xyz",
+  appId: "1:923905290799:web:d6db7e0bb3c97a88c68cda",
+  storageBucket: "dead-mans-switch-xyz.firebasestorage.app",
+  apiKey: "AIzaSyCJkesB2X-LqPBH8qIi_wLyleqRNpb0ULA",
+  authDomain: "dead-mans-switch-xyz.firebaseapp.com",
+  messagingSenderId: "923905290799",
 };
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
