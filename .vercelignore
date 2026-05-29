@@ -1,0 +1,4 @@
+node_modules
+jdk21
+*.zip
+.next

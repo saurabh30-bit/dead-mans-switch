@@ -1,0 +1,189 @@
+:root {
+  /* Colors */
+  --color-midnight-screen: #000000;
+  --color-canvas-white: #ffffff;
+  --color-off-white-screen: #f3f3f3;
+  --color-ghost-gray: #e5e7eb;
+  --color-subtle-gray: #cccccc;
+  --color-rebel-red: #821e1e;
+  --color-luminous-blue: #9dc1fb;
+
+  /* Typography — Scale */
+  --text-heading: 36px;
+  --leading-heading: 0.9;
+  --tracking-heading: -0.03em;
+  --text-heading-lg: 42px;
+  --leading-heading-lg: 0.9;
+  --tracking-heading-lg: -0.03em;
+  --text-display: 160px;
+  --leading-display: 0.8;
+  --tracking-display: -0.031em;
+
+  /* Spacing */
+  --spacing-4: 4px;
+  --spacing-8: 8px;
+  --spacing-10: 10px;
+  --spacing-16: 16px;
+  --spacing-20: 20px;
+  --spacing-30: 30px;
+  --spacing-45: 45px;
+  --spacing-140: 140px;
+
+  /* Border Radius */
+  --radius-md: 4px;
+  --radius-lg: 8px;
+  --radius-full: 80px;
+
+  /* Shadows */
+  --shadow-sm: rgba(0, 0, 0, 0.2) 0px 4px 8px 0px;
+
+  /* Surfaces */
+  --surface-midnight-screen: #000000;
+  --surface-canvas-white: #ffffff;
+  --surface-off-white-screen: #f3f3f3;
+  --surface-translucent-dark: rgba(255, 255, 255, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+  padding: 0;
+  margin: 0;
+}
+
+html,
+body {
+  max-width: 100vw;
+  overflow-x: hidden;
+  background-color: var(--color-midnight-screen);
+  color: var(--color-canvas-white);
+  font-family: var(--font-montserrat), sans-serif;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+/* Typography utilities */
+.font-display {
+  font-family: var(--font-oswald), sans-serif;
+  text-transform: uppercase;
+}
+
+.text-display {
+  font-size: 80px; /* Scaled down for standard viewports, we'll use 160px on huge screens */
+  line-height: var(--leading-display);
+  letter-spacing: var(--tracking-display);
+  font-weight: 700;
+}
+
+@media (min-width: 1024px) {
+  .text-display {
+    font-size: var(--text-display);
+  }
+}
+
+.text-heading-lg {
+  font-family: var(--font-oswald), sans-serif;
+  font-size: var(--text-heading-lg);
+  line-height: var(--leading-heading-lg);
+  letter-spacing: var(--tracking-heading-lg);
+  font-weight: 400;
+  text-transform: uppercase;
+}
+
+.text-heading {
+  font-family: var(--font-oswald), sans-serif;
+  font-size: var(--text-heading);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-heading);
+  font-weight: 400;
+  text-transform: uppercase;
+}
+
+/* Base button style */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700; /* Flatspot bold equivalent */
+  font-size: 14px;
+  letter-spacing: -0.011em;
+  transition: all 0.2s ease-in-out;
+  border-radius: var(--radius-md);
+}
+
+/* Components from NEON Rated Spec */
+.btn-ghost {
+  background: transparent;
+  color: var(--color-midnight-screen);
+  border: 1px solid var(--color-ghost-gray);
+  padding: var(--spacing-10) var(--spacing-20);
+}
+
+.btn-ghost-light {
+  background: transparent;
+  color: var(--color-canvas-white);
+  border: 1px solid var(--color-ghost-gray);
+  padding: var(--spacing-10) var(--spacing-20);
+}
+
+.btn-accent-transparent {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--color-canvas-white);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-lg);
+  padding: var(--spacing-10) var(--spacing-20);
+}
+
+.btn-accent-dark {
+  background: var(--color-midnight-screen);
+  color: var(--color-rebel-red);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-md);
+  padding: var(--spacing-10) var(--spacing-20) var(--spacing-10) var(--spacing-16);
+}
+
+.container {
+  width: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 0 var(--spacing-30);
+}
+
+.card-dark-translucent {
+  background: var(--surface-translucent-dark);
+  border-radius: var(--radius-lg);
+  padding: 30.5px;
+}
+
+.nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--spacing-20) var(--spacing-30);
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+}
+
+.nav-link {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.011em;
+}
+
+.nav-link:hover {
+  opacity: 0.7;
+}
