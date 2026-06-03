@@ -23,7 +23,7 @@ interface ActivityEntry {
 const REMINDER_OPTIONS = [60, 30, 14, 7, 3, 1];
 
 export default function Dashboard() {
-  const { user, loading, logOut } = useAuth();
+  const { user, loading, logOut, resendVerification } = useAuth();
   const router = useRouter();
   
   const [daysLeft, setDaysLeft] = useState(90);
@@ -31,7 +31,7 @@ export default function Dashboard() {
   const [status, setStatus] = useState<string>("ARMED");
   const [protocols, setProtocols] = useState<Protocol[]>([]);
   const [activityLog, setActivityLog] = useState<ActivityEntry[]>([]);
-  const [emailVerified, setEmailVerified] = useState(true);
+
   const [reminderDays, setReminderDays] = useState<number[]>([30, 7, 1]);
   
   const [isAdding, setIsAdding] = useState(false);
@@ -65,7 +65,7 @@ export default function Dashboard() {
         setStatus(data.status || "ARMED");
         setProtocols(data.protocols || []);
         setActivityLog((data.activityLog || []).reverse());
-        setEmailVerified(data.emailVerified !== false);
+        // emailVerified is now read from Firebase Auth (user.emailVerified)
         setReminderDays(data.reminderDays || [30, 7, 1]);
         
         if (lastHb) {
@@ -233,20 +233,7 @@ export default function Dashboard() {
     await updateDb({ reminderDays: newReminders });
   };
 
-  const resendVerification = async () => {
-    setResendingVerification(true);
-    try {
-      await fetch('/api/resend-verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: user?.email })
-      });
-      alert('Verification email resent. Check your GitHub notifications.');
-    } catch {
-      alert('Failed to resend verification email.');
-    }
-    setResendingVerification(false);
-  };
+
 
   if (loading) {
     return <div style={{ color: 'white', padding: '140px 30px', fontFamily: 'var(--font-oswald)', fontSize: '24px' }}>AUTHENTICATING SYSTEM...</div>;
@@ -306,13 +293,19 @@ export default function Dashboard() {
         <div className="container">
           
           {/* Email Verification Banner */}
-          {!emailVerified && (
+          {user && !user.emailVerified && (
             <div className={styles.verifyBanner}>
               <div className={styles.verifyBannerText}>
-                ⚠ Your email address has not been verified. Please check your GitHub notifications for a verification link.
+                ⚠ Your email address has not been verified. Check your inbox for a verification email from Firebase. After verifying, log out and log back in.
               </div>
-              <button className={styles.verifyBannerBtn} onClick={resendVerification} disabled={resendingVerification}>
-                {resendingVerification ? 'SENDING...' : 'RESEND'}
+              <button className={styles.verifyBannerBtn} onClick={async () => {
+                setResendingVerification(true);
+                const result = await resendVerification();
+                if (result.success) alert('Verification email sent! Check your inbox.');
+                else alert(result.error || 'Failed to send.');
+                setResendingVerification(false);
+              }} disabled={resendingVerification}>
+                {resendingVerification ? 'SENDING...' : 'RESEND VERIFICATION'}
               </button>
             </div>
           )}

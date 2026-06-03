@@ -1,17 +1,65 @@
-import { Resend } from 'resend';
+/**
+ * Email & Notification System for Dead Man's Switch
+ * 
+ * Architecture:
+ * 1. Email Verification: Handled by Firebase Auth's built-in sendEmailVerification() — 
+ *    sends REAL emails to ANY inbox with zero config. This is NOT handled here.
+ * 
+ * 2. Transactional Emails (reminders, dispatches, confirmations):
+ *    - If RESEND_API_KEY is set: Uses Resend to send real emails to the actual user
+ *    - If only GITHUB_TOKEN is set: Creates GitHub Issues as an audit trail / notification log
+ *    - All notifications are ALSO stored in Firestore for in-app display
+ * 
+ * 3. In-App Notifications: Every notification is stored in the user's Firestore document
+ *    under the `notifications` array, visible on the dashboard regardless of email delivery.
+ */
 
-// Use Resend if the key is provided, otherwise it stays null and we fallback to GitHub Issues
-const resendApiKey = process.env.RESEND_API_KEY;
-const resend = resendApiKey ? new Resend(resendApiKey) : null;
-const FROM_EMAIL = 'Dead Mans Switch <daemon@resend.dev>'; 
+let Resend: any = null;
+let resendInstance: any = null;
+
+// Dynamic import to avoid build-time crashes when RESEND_API_KEY is missing
+async function getResend() {
+  if (resendInstance) return resendInstance;
+  if (!process.env.RESEND_API_KEY) return null;
+  try {
+    const mod = await import('resend');
+    resendInstance = new mod.Resend(process.env.RESEND_API_KEY);
+    return resendInstance;
+  } catch {
+    return null;
+  }
+}
+
+const FROM_EMAIL = 'Dead Mans Switch <daemon@resend.dev>';
 
 /**
- * Fallback mechanism: Uses GitHub Issues to notify the repo owner
- * when a real email provider (like Resend) is not configured.
+ * Store a notification in Firestore for in-app display
  */
-async function sendGitHubIssueProxy(title: string, body: string) {
+async function storeNotification(email: string, type: string, title: string, body: string) {
+  try {
+    const { db, doc, updateDoc } = await import('@/lib/firebase');
+    const { arrayUnion } = await import('firebase/firestore');
+    const docRef = doc(db, 'users', email);
+    await updateDoc(docRef, {
+      notifications: arrayUnion({
+        type,
+        title,
+        body: body.substring(0, 500), // Cap at 500 chars for storage
+        timestamp: new Date().toISOString(),
+        read: false
+      })
+    });
+  } catch (e) {
+    console.error('[NOTIFICATION] Failed to store in-app notification:', e);
+  }
+}
+
+/**
+ * Create a GitHub Issue as an audit log entry (sends email to repo owner)
+ */
+async function createGitHubIssue(title: string, body: string) {
   if (!process.env.GITHUB_TOKEN) {
-    console.error("[NOTIFICATION] Missing both RESEND_API_KEY and GITHUB_TOKEN. Cannot send notification.");
+    console.warn('[NOTIFICATION] No GITHUB_TOKEN — skipping GitHub Issue audit log');
     return null;
   }
   try {
@@ -22,118 +70,94 @@ async function sendGitHubIssueProxy(title: string, body: string) {
         'Accept': 'application/vnd.github.v3+json',
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ title, body })
+      body: JSON.stringify({ 
+        title: title.substring(0, 200),
+        body,
+        labels: ['daemon-notification']
+      })
     });
+    if (!res.ok) {
+      console.error('[NOTIFICATION] GitHub Issue creation failed:', res.status);
+      return null;
+    }
     const data = await res.json();
-    return `Issue Proxy ID: ${data.id}`;
+    return data.html_url;
   } catch (e) {
-    console.error("[NOTIFICATION] GitHub Proxy Error:", e);
+    console.error('[NOTIFICATION] GitHub Issue error:', e);
     return null;
   }
 }
 
 /**
- * Send a real notification using Resend, or fallback to GitHub Issues
+ * Send an email via Resend (if configured) + always store in-app + GitHub audit log
  */
-export async function sendEncryptedDispatch(to: string, operatorEmail: string, finalMessage?: string) {
-  const subject = `[CRITICAL] Dead Man's Switch Triggered — ${new Date().toISOString()}`;
-  let payload = `[ENCRYPTED PAYLOAD: 0x4819A...]\nDecryption Key: Contact the operator's estate.`;
-  if (finalMessage) {
-    payload = `[FINAL MESSAGE from ${operatorEmail}]\n\n${finalMessage}`;
-  }
-  const bodyText = `⚠️ DEAD MAN'S SWITCH TRIGGERED\n\nOperator: ${operatorEmail}\nIntended Recipient: ${to}\nTimestamp: ${new Date().toISOString()}\n\n---\n\nThe operator has failed to transmit their heartbeat within the configured interval.\n\nThe Encrypted Dispatch protocol has been initiated.\n\n### Payload\n\n${payload}\n\n---\n\n*This is an automated notification from Dead Man's Switch. This message was dispatched by the Daemon Engine.*`;
+async function sendNotification(to: string, subject: string, textBody: string, notificationType: string) {
+  // 1. Always store in-app notification in Firestore
+  storeNotification(to, notificationType, subject, textBody).catch(console.error);
 
+  // 2. Try Resend first (sends REAL email to the user's inbox)
+  const resend = await getResend();
   if (resend) {
     try {
-      console.log(`[NOTIFICATION] Sending REAL dispatch to: ${to} on behalf of ${operatorEmail}`);
       const { data, error } = await resend.emails.send({
         from: FROM_EMAIL,
         to: [to],
         subject,
-        text: bodyText,
+        text: textBody,
       });
       if (error) {
-        console.error(`[NOTIFICATION] FAILED to send dispatch via Resend:`, error);
-        return null;
+        console.error('[RESEND] Failed:', error);
+      } else {
+        console.log(`[RESEND] Email sent to ${to}: ${data?.id}`);
+        return `resend:${data?.id}`;
       }
-      return `Email ID: ${data?.id}`;
     } catch (e) {
-      console.error("[NOTIFICATION] Resend Error:", e);
-      return null;
+      console.error('[RESEND] Error:', e);
     }
-  } else {
-    console.log(`[NOTIFICATION] Resend not configured. Falling back to GitHub Issue proxy.`);
-    return await sendGitHubIssueProxy(subject, bodyText);
   }
+
+  // 3. GitHub Issue as audit trail (sends email to repo owner only)
+  const issueUrl = await createGitHubIssue(`${subject} [${to}]`, textBody);
+  if (issueUrl) {
+    console.log(`[GITHUB] Audit issue created: ${issueUrl}`);
+    return `github:${issueUrl}`;
+  }
+
+  console.warn(`[NOTIFICATION] Sent in-app only for ${to} — no email provider configured`);
+  return 'in-app-only';
 }
 
-export async function sendVerificationEmail(email: string, token: string, baseUrl: string) {
-  console.log(`[NOTIFICATION] Sending Verification Email for: ${email}`);
-  const verifyLink = `${baseUrl}/api/verify?email=${encodeURIComponent(email)}&token=${token}`;
-  const subject = `[SYSTEM] Verify Your Email — Dead Man's Switch`;
-  const bodyText = `🔐 EMAIL VERIFICATION REQUIRED\n\nOperator: ${email}\n\nClick the link below to verify your email address and activate your Dead Man's Switch:\n\n${verifyLink}\n\n---\n*If you did not create this account, you can safely ignore this email.*`;
+// ─── Public API ──────────────────────────────────────────────────────────
 
-  if (resend) {
-    const { error } = await resend.emails.send({
-      from: FROM_EMAIL,
-      to: [email],
-      subject,
-      text: bodyText
-    });
-    if (error) console.error("Resend Verification Error:", error);
-  } else {
-    await sendGitHubIssueProxy(subject, bodyText);
+export async function sendEncryptedDispatch(to: string, operatorEmail: string, finalMessage?: string) {
+  const subject = `[CRITICAL] Dead Man's Switch Triggered — ${operatorEmail}`;
+  let payload = `[ENCRYPTED PAYLOAD]\nOperator has not transmitted a heartbeat. All configured protocols have been executed.`;
+  if (finalMessage) {
+    payload = `[FINAL MESSAGE from ${operatorEmail}]\n\n${finalMessage}`;
   }
+  const bodyText = `⚠️ DEAD MAN'S SWITCH TRIGGERED\n\nOperator: ${operatorEmail}\nIntended Recipient: ${to}\nTimestamp: ${new Date().toISOString()}\n\n---\n\n${payload}\n\n---\nThis is an automated notification from Dead Man's Switch.`;
+
+  return sendNotification(to, subject, bodyText, 'DISPATCH');
 }
 
 export async function sendRegistrationConfirmation(email: string) {
-  console.log(`[NOTIFICATION] Sending Registration Confirmation for: ${email}`);
   const subject = `[SYSTEM] Account Activated — Dead Man's Switch`;
-  const bodyText = `✅ ACCOUNT ACTIVATED\n\nOperator: ${email}\nStatus: ARMED\n\nYour Dead Man's Switch account has been successfully created and the system is now tracking your heartbeat.\n\nMake sure to complete the setup wizard to fully configure your intervals and targets.\n\n---\n*This is an automated notification from Dead Man's Switch.*`;
+  const bodyText = `✅ ACCOUNT ACTIVATED\n\nOperator: ${email}\nStatus: ARMED\n\nYour Dead Man's Switch account has been created and the system is now tracking your heartbeat.\n\nIMPORTANT: Check your inbox for a verification email from Firebase. You must verify your email to ensure reminder notifications reach you.\n\nComplete the setup wizard to configure your intervals and targets.`;
 
-  if (resend) {
-    await resend.emails.send({
-      from: FROM_EMAIL,
-      to: [email],
-      subject,
-      text: bodyText
-    });
-  } else {
-    await sendGitHubIssueProxy(subject, bodyText);
-  }
+  return sendNotification(email, subject, bodyText, 'REGISTRATION');
 }
 
 export async function sendHeartbeatConfirmation(email: string) {
-  console.log(`[NOTIFICATION] Sending Heartbeat Confirmation for: ${email}`);
   const subject = `[SYSTEM] Heartbeat Received — Dead Man's Switch`;
-  const bodyText = `❤️ HEARTBEAT ACKNOWLEDGED\n\nOperator: ${email}\nTimestamp: ${new Date().toISOString()}\nStatus: Timer Reset\n\nYour vital signs have been registered by the system. The countdown timer has been successfully reset. The Dead Man's Switch remains armed and standing by.\n\n---\n*This is an automated notification from Dead Man's Switch.*`;
+  const bodyText = `❤️ HEARTBEAT ACKNOWLEDGED\n\nOperator: ${email}\nTimestamp: ${new Date().toISOString()}\nStatus: Timer Reset\n\nYour vital signs have been registered. The countdown timer has been reset.`;
 
-  if (resend) {
-    await resend.emails.send({
-      from: FROM_EMAIL,
-      to: [email],
-      subject,
-      text: bodyText
-    });
-  } else {
-    await sendGitHubIssueProxy(subject, bodyText);
-  }
+  return sendNotification(email, subject, bodyText, 'HEARTBEAT');
 }
 
 export async function sendReminderNotification(email: string, daysLeft: number) {
-  console.log(`[DAEMON] Sending ${daysLeft}-day reminder to ${email}`);
   const heartbeatLink = `https://dead-mans-switch-ashy.vercel.app/api/heartbeat?email=${encodeURIComponent(email)}`;
   const subject = `[WARNING] ${daysLeft} Day${daysLeft === 1 ? '' : 's'} Remaining — Dead Man's Switch`;
-  const bodyText = `⏰ COUNTDOWN WARNING\n\nOperator: ${email}\nDays Remaining: ${daysLeft}\n\nYour Dead Man's Switch timer is running low. If you do not transmit a heartbeat within ${daysLeft} day${daysLeft === 1 ? '' : 's'}, your configured protocols will execute irrevocably.\n\nClick here to transmit heartbeat:\n${heartbeatLink}\n\nOr log in to the dashboard to reset your timer.\n\n---\n*This is an automated reminder from Dead Man's Switch.*`;
+  const bodyText = `⏰ COUNTDOWN WARNING\n\nOperator: ${email}\nDays Remaining: ${daysLeft}\n\nYour Dead Man's Switch timer is running low. If you do not transmit a heartbeat within ${daysLeft} day${daysLeft === 1 ? '' : 's'}, your configured protocols will execute irrevocably.\n\nClick here to transmit heartbeat:\n${heartbeatLink}\n\nOr log in to the dashboard to reset your timer.`;
 
-  if (resend) {
-    await resend.emails.send({
-      from: FROM_EMAIL,
-      to: [email],
-      subject,
-      text: bodyText
-    });
-  } else {
-    await sendGitHubIssueProxy(subject, bodyText);
-  }
+  return sendNotification(email, subject, bodyText, 'REMINDER');
 }

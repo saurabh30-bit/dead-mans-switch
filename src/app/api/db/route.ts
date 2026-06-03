@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db, doc, getDoc, setDoc } from '@/lib/firebase';
-import { sendRegistrationConfirmation, sendVerificationEmail } from '@/lib/email';
-import crypto from 'crypto';
+import { sendRegistrationConfirmation } from '@/lib/email';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -33,16 +32,15 @@ export async function POST(request: Request) {
     const docRef = doc(db, 'users', email);
 
     if (action === 'register') {
-      const verificationToken = crypto.randomBytes(32).toString('hex');
+      // Create initial user record with defaults
       const initialData = {
         email,
         lastHeartbeat: new Date().toISOString(),
         intervalDays: 90,
         status: 'ARMED',
         isSetupComplete: false,
-        emailVerified: false,
-        verificationToken,
         reminderDays: [30, 7, 1],
+        notifications: [],
         activityLog: [
           { action: 'ACCOUNT_CREATED', details: 'Account registered via Firebase Auth', timestamp: new Date().toISOString() }
         ],
@@ -55,12 +53,12 @@ export async function POST(request: Request) {
 
       await setDoc(docRef, initialData);
 
-      const baseUrl = new URL(request.url).origin;
-      sendVerificationEmail(email, verificationToken, baseUrl).catch(console.error);
+      // Send registration confirmation (in-app + GitHub audit + Resend if available)
       sendRegistrationConfirmation(email).catch(console.error);
 
       return NextResponse.json({ success: true, message: 'User record initialized.' });
     } else {
+      // Normal update (merge)
       await setDoc(docRef, {
         ...data,
         updatedAt: new Date().toISOString()
